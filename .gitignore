@@ -1,0 +1,11 @@
+node_modules/
+*.log
+.firebase/
+firebase.emu.json
+test/shots/
+brand/cand-*.png
+brand/sheet.png
+media/
+build/
+settings.local.json
+.firebaserc

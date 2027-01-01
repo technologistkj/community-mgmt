@@ -1,0 +1,200 @@
+rules_version = '2';
+// Every permission in the portal is decided here. The web page only hides buttons.
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function me() { return request.auth.token.email.lower(); }
+    function myPath() { return /databases/$(db)/documents/members/$(me()); }
+    function isMember() { return signedIn() && exists(myPath()); }
+    function my() { return get(myPath()).data; }
+    // The first administrator. Can always get in, even if the members list is emptied.
+    function isOwner() { return signedIn() && me() == '{{ADMIN_EMAIL}}'; }
+    function isAdmin() { return isOwner() || (isMember() && my().role == 'admin'); }
+    function isStaff() { return isOwner() || (isMember() && my().role in ['admin', 'security']); }
+    function text(v, max) { return v is string && v.size() <= max; }
+    function filled(v, max) { return text(v, max) && v.size() > 0; }
+
+    match /members/{email} {
+      function valid(d) {
+        return d.keys().hasOnly(['name', 'flat', 'role', 'addedAt'])
+          && filled(d.name, 80)
+          && d.role in ['resident', 'security', 'admin']
+          && (d.flat.matches('^[1-4]0[1-6]$') || (d.flat == '' && d.role != 'resident'));
+      }
+      allow get: if signedIn() && email == me();
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && email == email.lower() && valid(request.resource.data);
+      // Self-registration: a resident who knows this week's code. Never another role, never somebody else's account.
+      allow create: if signedIn() && email == me()
+        && request.resource.data.keys().hasOnly(['name', 'flat', 'role', 'addedAt', 'code'])
+        && filled(request.resource.data.name, 80)
+        && request.resource.data.role == 'resident'
+        && request.resource.data.flat.matches('^[1-4]0[1-6]$')
+        && request.resource.data.addedAt == request.time
+        && request.resource.data.code == registration().token
+        && registration().expiresAt > request.time;
+    }
+    function registration() { return get(/databases/$(db)/documents/settings/registration).data; }
+
+    match /settings/registration {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['token', 'expiresAt', 'auto', 'mailed'])
+        && request.resource.data.token.matches('^[A-Z0-9@#_-]{8,40}$')
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt < request.time + duration.value(8, 'd')
+        && request.resource.data.auto is bool && request.resource.data.mailed == false;
+    }
+
+    match /requests/{email} {
+      allow get, delete: if signedIn() && email == me();
+      allow read, delete: if isAdmin();
+      allow create, update: if signedIn() && email == me()
+        && request.resource.data.keys().hasOnly(['name', 'flat', 'at'])
+        && filled(request.resource.data.name, 80)
+        && request.resource.data.flat.matches('^[1-4]0[1-6]$')
+        && request.resource.data.at == request.time;
+    }
+
+    match /facilities/{id} {
+      allow read: if isMember();
+      allow create, update: if isAdmin() && id.matches('^[a-z0-9-]{1,30}$')
+        && filled(request.resource.data.name, 40)
+        && text(request.resource.data.note, 500)
+        && request.resource.data.active is bool
+        && request.resource.data.get('thing', false) is bool
+        && request.resource.data.slot is int && request.resource.data.slot >= 15
+        && request.resource.data.open is int && request.resource.data.open >= 0
+        && request.resource.data.close is int && request.resource.data.close <= 1440
+        && request.resource.data.open + request.resource.data.slot <= request.resource.data.close
+        && request.resource.data.capacity is int && request.resource.data.capacity >= 1 && request.resource.data.capacity <= 50
+        && request.resource.data.perFlat is int && request.resource.data.perFlat >= 1 && request.resource.data.perFlat <= 24
+        && request.resource.data.daysAhead is int && request.resource.data.daysAhead >= 1 && request.resource.data.daysAhead <= 60;
+    }
+
+    // A booking's id IS its place: facility_date_start_seat. Two people cannot create the
+    // same document, so a slot cannot be booked twice however close together they tap.
+    // The claim (facility_date_flat_n) written with it limits each flat in the same way.
+    match /bookings/{id} {
+      function claimPath(c) { return /databases/$(db)/documents/claims/$(c); }
+      function dayStart(d) { // midnight in India, as an instant
+        return timestamp.date(int(d.split('-')[0]), int(d.split('-')[1]), int(d.split('-')[2])) - duration.value(330, 'm');
+      }
+      function validSlot(d, f) {
+        return f.active
+          && d.start >= f.open && d.start + f.slot <= f.close && (d.start - f.open) % f.slot == 0
+          && d.seat >= 0 && d.seat < f.capacity
+          && d.n >= 0 && d.n < f.perFlat
+          && dayStart(d.date) + duration.value(d.start + f.slot, 'm') > request.time
+          && dayStart(d.date) < request.time + duration.value(f.daysAhead, 'd');
+      }
+      function validBooking(d) {
+        return d.keys().hasOnly(['facility', 'date', 'start', 'seat', 'n', 'flat', 'by', 'name'])
+          && d.start is int && d.seat is int && d.n is int
+          && d.date.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$')
+          && id == d.facility + '_' + d.date + '_' + string(d.start) + '_' + string(d.seat)
+          && d.by == me() && filled(d.name, 80)
+          && d.flat != '' && d.flat == my().flat
+          && validSlot(d, get(/databases/$(db)/documents/facilities/$(d.facility)).data)
+          && getAfter(claimPath(d.facility + '_' + d.date + '_' + d.flat + '_' + string(d.n))).data.booking == id;
+      }
+      allow read: if isMember();
+      allow create: if isMember() && validBooking(request.resource.data);
+      allow delete: if isMember() && (my().flat == resource.data.flat || isAdmin())
+        && !existsAfter(claimPath(resource.data.facility + '_' + resource.data.date + '_' + resource.data.flat + '_' + string(resource.data.n)));
+    }
+
+    match /claims/{id} {
+      function bookingPath(b) { return /databases/$(db)/documents/bookings/$(b); }
+      function matches(b) { return id == b.facility + '_' + b.date + '_' + b.flat + '_' + string(b.n); }
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['booking', 'flat'])
+        && request.resource.data.flat == my().flat
+        && !exists(bookingPath(request.resource.data.booking))
+        && matches(getAfter(bookingPath(request.resource.data.booking)).data);
+      allow delete: if isMember() && (my().flat == resource.data.flat || isAdmin())
+        && !existsAfter(bookingPath(resource.data.booking));
+    }
+
+    match /visits/{id} {
+      allow read: if isStaff() || (isMember() && (resource.data.kind == 'common' || resource.data.target == my().flat));
+      // Recording arrivals and exits is the gate's work: security and administrators only.
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['kind', 'target', 'name', 'phone', 'purpose', 'vehicle', 'inAt', 'outAt', 'by', 'byName', 'approvedBy'])
+        && request.resource.data.kind in ['flat', 'common']
+        && filled(request.resource.data.target, 40)
+        && (request.resource.data.kind == 'common' ? !request.resource.data.target.matches('^[0-9]{3}$')
+                                                    : request.resource.data.target.matches('^[1-4]0[1-6]$'))
+        && filled(request.resource.data.name, 80)
+        && text(request.resource.data.phone, 20) && text(request.resource.data.purpose, 120) && text(request.resource.data.vehicle, 20)
+        && text(request.resource.data.get('approvedBy', ''), 90)
+        && request.resource.data.inAt == request.time && request.resource.data.outAt == null
+        && request.resource.data.by == me() && filled(request.resource.data.byName, 80);
+      // The only change ever allowed: marking somebody out, once, now.
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['outAt'])
+        && resource.data.outAt == null && request.resource.data.outAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // Visitors approved before they come. When they arrive this is removed and a visit is written in its place.
+    match /expected/{id} {
+      function own(d) { return isMember() && my().flat != '' && d.target == my().flat; }
+      allow read, delete: if isStaff() || own(resource.data);
+      allow create: if (isAdmin() || own(request.resource.data))
+        && request.resource.data.keys().hasOnly(['kind', 'target', 'name', 'phone', 'purpose', 'vehicle', 'day', 'at', 'by', 'byName'])
+        && ((request.resource.data.kind == 'flat' && request.resource.data.target.matches('^[1-4]0[1-6]$'))
+          || (request.resource.data.kind == 'common' && isAdmin() && filled(request.resource.data.target, 40) && !request.resource.data.target.matches('^[0-9]{3}$')))
+        && filled(request.resource.data.name, 80)
+        && text(request.resource.data.phone, 20) && text(request.resource.data.purpose, 120) && text(request.resource.data.vehicle, 20)
+        && request.resource.data.day.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.at == request.time
+        && request.resource.data.by == me() && filled(request.resource.data.byName, 90);
+    }
+
+    // A flat sees its own tickets, administrators see all. Nobody can rewrite what was said.
+    match /tickets/{id} {
+      function sees(t) { return isAdmin() || (isMember() && my().flat != '' && t.flat == my().flat); }
+      allow read: if sees(resource.data);
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['title', 'body', 'category', 'place', 'flat', 'by', 'byName', 'status', 'at', 'changedAt'])
+        && filled(request.resource.data.title, 120) && text(request.resource.data.body, 4000)
+        && filled(request.resource.data.category, 40) && filled(request.resource.data.place, 40)
+        && my().flat != '' && request.resource.data.flat == my().flat
+        && request.resource.data.by == me() && filled(request.resource.data.byName, 80)
+        && request.resource.data.status == 'open'
+        && request.resource.data.at == request.time && request.resource.data.changedAt == request.time;
+      // The flat may close its ticket or open it again; only an administrator may mark it as being worked on.
+      allow update: if sees(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'changedAt'])
+        && request.resource.data.changedAt == request.time
+        && (request.resource.data.status == resource.data.status || request.resource.data.status in ['open', 'done'] || (isAdmin() && request.resource.data.status == 'progress'));
+      allow delete: if isAdmin();
+
+      match /notes/{n} {
+        function ticket() { return get(/databases/$(db)/documents/tickets/$(id)).data; }
+        allow read: if isAdmin() || sees(ticket());
+        allow create: if sees(ticket())
+          && request.resource.data.keys().hasOnly(['text', 'status', 'by', 'byName', 'admin', 'at'])
+          && text(request.resource.data.text, 2000) && request.resource.data.status in ['', 'open', 'progress', 'done']
+          && (request.resource.data.text != '' || request.resource.data.status != '')
+          && request.resource.data.by == me() && filled(request.resource.data.byName, 80)
+          && request.resource.data.admin == isAdmin() && request.resource.data.at == request.time;
+        allow delete: if isAdmin();
+      }
+    }
+
+    match /posts/{id} {
+      allow read: if isMember();
+      allow create, update: if isAdmin() && filled(request.resource.data.title, 140) && text(request.resource.data.body, 20000);
+      allow delete: if isAdmin();
+      match /chunks/{n} {
+        allow read: if isMember();
+        allow create: if isAdmin() && request.resource.data.data.size() <= 950000;
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}

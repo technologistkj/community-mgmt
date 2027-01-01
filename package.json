@@ -1,0 +1,1 @@
+{"name":"community-mgmt","private":true,"type":"module","scripts":{"test":"node test/run.mjs","deploy":"node tools/deploy.mjs"},"devDependencies":{"@firebase/rules-unit-testing":"^6.0.0","firebase":"^13.5.1","firebase-tools":"^14.27.0","puppeteer-core":"^26.3.0"}}

@@ -1,0 +1,9 @@
+{ "indexes": [
+  {"collectionGroup":"visits","queryScope":"COLLECTION","fields":[{"fieldPath":"target","order":"ASCENDING"},{"fieldPath":"inAt","order":"DESCENDING"}]},
+  {"collectionGroup":"visits","queryScope":"COLLECTION","fields":[{"fieldPath":"kind","order":"ASCENDING"},{"fieldPath":"inAt","order":"DESCENDING"}]},
+  {"collectionGroup":"tickets","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"changedAt","order":"DESCENDING"}]},
+  {"collectionGroup":"tickets","queryScope":"COLLECTION","fields":[{"fieldPath":"flat","order":"ASCENDING"},{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"changedAt","order":"DESCENDING"}]},
+  {"collectionGroup":"bookings","queryScope":"COLLECTION","fields":[{"fieldPath":"flat","order":"ASCENDING"},{"fieldPath":"date","order":"ASCENDING"}]},
+  {"collectionGroup":"bookings","queryScope":"COLLECTION","fields":[{"fieldPath":"facility","order":"ASCENDING"},{"fieldPath":"date","order":"ASCENDING"}]}
+ ],
+ "fieldOverrides": [ {"collectionGroup":"chunks","fieldPath":"data","indexes":[]} ] }
