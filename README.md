@@ -14,7 +14,7 @@ Made for the Srimitra Springwoods Owners Association; the name and logo in `publ
 2. `npm install`, then copy `settings.example.json` to `settings.local.json` and fill it in. `adminEmail` becomes the first administrator. This file is never committed.
 3. Set the flats: `FLATS` in `public/lib.js`, and the matching pattern `^[1-4]0[1-6]$` in `firestore.rules`.
 4. `npx firebase login`, then `npm run deploy`.
-5. Optional: to renew the registration code and email it every week, paste `build/Code.gs` and `mailer/appsscript.json` into a project at script.google.com under the administrator's account, and run `setup` once.
+5. Optional: to email the administrator about complaints and the weekly registration code, paste `build/Code.gs` and `mailer/appsscript.json` into a project at script.google.com under the administrator's account, and run `setup` once.
 
 `npm test` runs the unit, permission and browser tests on local emulators (Java 21 and Chrome; no account needed).
 
